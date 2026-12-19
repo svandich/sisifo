@@ -6,10 +6,21 @@ import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { CategoryTagsService } from '../category-tags/category-tags.service';
 import { TelegramRegistryService } from './telegram-registry.service';
 
+/** A vote (or retraction, when `optionIds` is empty) on a non-anonymous poll the bot sent. */
+export interface TelegramPollAnswer {
+  pollId: string;
+  userId: string;
+  username: string | null;
+  displayName: string;
+  optionIds: number[];
+}
+
 @Injectable()
 export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(TelegramService.name);
   private bot: TelegramBot | null = null;
+  // Registered by `polls` (which imports this module, so it can't be injected here without a cycle).
+  private pollAnswerHandler: ((answer: TelegramPollAnswer) => Promise<void>) | null = null;
 
   constructor(
     private readonly config: ConfigService,
@@ -27,7 +38,26 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     this.bot = new TelegramBot(token, { polling: true });
     this.bot.on('message', (msg) => this.handleMessage(msg).catch((e) => this.logger.error(e.message)));
+    this.bot.on('poll_answer', (answer) => this.handlePollAnswer(answer).catch((e) => this.logger.error(e.message)));
     this.logger.log('Bot de Telegram iniciado');
+  }
+
+  /** Sets who receives votes on the bot's non-anonymous polls. One handler; a later call replaces it. */
+  onPollAnswer(handler: (answer: TelegramPollAnswer) => Promise<void>) {
+    this.pollAnswerHandler = handler;
+  }
+
+  private async handlePollAnswer(answer: TelegramBot.PollAnswer) {
+    // A group admin voting anonymously "as the group" comes with `voter_chat` and no person behind it.
+    const user = answer.user;
+    if (!user || !this.pollAnswerHandler) return;
+    await this.pollAnswerHandler({
+      pollId: answer.poll_id,
+      userId: String(user.id),
+      username: user.username ?? null,
+      displayName: [user.first_name, user.last_name].filter(Boolean).join(' ') || user.username || String(user.id),
+      optionIds: answer.option_ids ?? [],
+    });
   }
 
   async onModuleDestroy() {
@@ -46,16 +76,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Sends a native Telegram poll. Returns whether it went through (unlike `send`, callers need to
-   * know — the admin panel's "send now" reports it). Errors are logged, never thrown.
+   * Sends a native Telegram poll. Returns the sent message's id and Telegram's poll id, or null if it
+   * didn't go through (unlike `send`, callers need to know: the admin panel's "send now" reports it,
+   * and votes arrive keyed by the poll id only). Errors are logged, never thrown.
    */
   async sendPoll(
     chatId: string,
     question: string,
     options: string[],
     opts: { threadId?: string; isAnonymous?: boolean; allowsMultipleAnswers?: boolean } = {},
-  ): Promise<boolean> {
-    if (!this.bot) return false;
+  ): Promise<{ messageId: string; pollId: string } | null> {
+    if (!this.bot) return null;
     try {
       const form: Record<string, unknown> = {
         is_anonymous: opts.isAnonymous ?? false,
@@ -64,11 +95,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (opts.threadId) form.message_thread_id = parseInt(opts.threadId, 10);
       // Bot API 7.3+ takes InputPollOption objects; the typings still say string[].
       const pollOptions = options.map((text) => ({ text })) as unknown as string[];
-      await this.bot.sendPoll(chatId, question, pollOptions, form as TelegramBot.SendPollOptions);
-      return true;
+      const msg = await this.bot.sendPoll(chatId, question, pollOptions, form as TelegramBot.SendPollOptions);
+      if (!msg.poll) throw new Error('Telegram no devolvió la encuesta enviada.');
+      return { messageId: String(msg.message_id), pollId: msg.poll.id };
     } catch (err) {
       this.logger.error(`Error enviando encuesta de Telegram a ${chatId}: ${err.message}`);
-      return false;
+      return null;
     }
   }
 

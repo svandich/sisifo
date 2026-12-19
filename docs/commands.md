@@ -39,6 +39,10 @@ Any user can run this to opt-in to being mentioned when announcements for a cate
 
 The template must include `{{tags}}` for the mention to appear.
 
+### `/vincular` — link your Discord account to ProgComp
+
+No options. The bot replies privately (only you see it) with a one-time link, valid for 15 minutes. Open it while signed in to ProgComp, and your Discord account is linked to your user. Polls can then show your ProgComp user and AtCoder handle when you vote. If your Discord account was already linked to another ProgComp user, the link moves to the one that opens it. Don't share the link: whoever opens it gets your Discord account linked to their user.
+
 ---
 
 ## Telegram commands

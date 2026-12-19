@@ -22,6 +22,8 @@ const state = {
   scheduleAddContest: null,
   polls: [],
   editingPoll: null,
+  votesPoll: null, // poll whose votes panel is open
+  pollVoters: null, // last GET /polls/rounds/:id/voters response
 };
 
 // ---------- helpers ----------
@@ -894,6 +896,7 @@ function renderPolls() {
         <td>
           <button class="secondary" data-edit-poll="${p.id}">Editar</button>
           <button class="secondary" data-send-poll="${p.id}">Enviar ahora</button>
+          <button class="secondary" data-votes-poll="${p.id}">Votos</button>
           <button class="secondary" data-toggle-poll="${p.id}" data-active="${p.active}">${p.active ? 'Pausar' : 'Reanudar'}</button>
           <button class="secondary danger" data-delete-poll="${p.id}">Eliminar</button>
         </td>
@@ -954,8 +957,14 @@ document.getElementById('poll-form').addEventListener('submit', async (e) => {
 document.getElementById('poll-cancel-edit').addEventListener('click', resetPollForm);
 
 document.getElementById('polls-body').addEventListener('click', async (e) => {
-  const { editPoll, sendPoll, togglePoll, deletePoll } = e.target.dataset;
-  if (editPoll) {
+  const { editPoll, sendPoll, togglePoll, deletePoll, votesPoll } = e.target.dataset;
+  if (votesPoll) {
+    try {
+      await openPollVotes(Number(votesPoll));
+    } catch (err) {
+      toast(err.message, true);
+    }
+  } else if (editPoll) {
     const p = state.polls.find((p) => p.id === Number(editPoll));
     if (!p) return;
     state.editingPoll = p.id;
@@ -992,11 +1001,138 @@ document.getElementById('polls-body').addEventListener('click', async (e) => {
     try {
       await api(`/polls/${deletePoll}`, { method: 'DELETE' });
       if (state.editingPoll === Number(deletePoll)) resetPollForm();
+      if (state.votesPoll === Number(deletePoll)) closePollVotes();
       await loadPolls();
       toast('Encuesta eliminada.');
     } catch (err) {
       toast(err.message, true);
     }
+  }
+});
+
+// ---------- poll votes ----------
+
+/** Opens the votes panel on `roundId` if it's still listed, else on the latest round. */
+async function openPollVotes(pollId, roundId = null) {
+  const poll = state.polls.find((p) => p.id === pollId);
+  const rounds = await api(`/polls/${pollId}/rounds`);
+  state.votesPoll = pollId;
+  document.getElementById('poll-votes-title').textContent = `Votos: ${poll ? poll.question : `#${pollId}`}`;
+  const select = document.getElementById('poll-round');
+  select.innerHTML = rounds.length
+    ? rounds
+        .map(
+          (r) =>
+            `<option value="${r.id}">${escapeHtml(formatDateTime(r.sentAt))}${r.manual ? ' (manual)' : ''} · ${r.voters} votantes · ${r.chats} chats</option>`,
+        )
+        .join('')
+    : '<option value="">Sin envíos registrados</option>';
+  document.getElementById('poll-votes').classList.remove('hidden');
+  if (rounds.length) {
+    const round = rounds.find((r) => r.id === roundId) ?? rounds[0];
+    select.value = String(round.id);
+    await loadPollVoters(round.id);
+  } else {
+    renderPollVoters(null);
+  }
+  document.getElementById('poll-votes').scrollIntoView({ behavior: 'smooth' });
+}
+
+function closePollVotes() {
+  state.votesPoll = null;
+  state.pollVoters = null;
+  document.getElementById('poll-votes').classList.add('hidden');
+}
+
+async function loadPollVoters(roundId) {
+  state.pollVoters = await api(`/polls/rounds/${roundId}/voters`);
+  renderPollVoters(state.pollVoters);
+}
+
+function matchLabel(v) {
+  if (v.user) return `${escapeHtml(v.user.nickname)}${v.matchedBy === 'username' ? ' <span class="badge">por @</span>' : ''}`;
+  if (v.matchedBy === 'ambiguous') return '<span class="muted">ambiguo (varios usuarios con ese @)</span>';
+  return '<span class="muted">—</span>';
+}
+
+function renderPollVoters(data) {
+  const status = document.getElementById('poll-votes-status');
+  const optionsBody = document.getElementById('poll-options-body');
+  const votersBody = document.getElementById('poll-voters-body');
+  if (!data) {
+    status.textContent = 'Esta encuesta todavía no tiene envíos registrados.';
+    optionsBody.innerHTML = emptyRow(4);
+    votersBody.innerHTML = emptyRow(6);
+    return;
+  }
+
+  status.textContent =
+    data.lookup === 'disabled'
+      ? 'ProgComp no está configurado (PROGCOMP_API_URL y PROGCOMP_BOT_TOKEN): se muestran los votantes sin su usuario.'
+      : data.lookup === 'error'
+        ? `No se pudo consultar ProgComp: ${data.lookupError}`
+        : `Enviada a: ${data.chats.join(', ') || '—'}.`;
+  status.classList.toggle('error', data.lookup === 'error');
+
+  optionsBody.innerHTML = data.byOption
+    .map(
+      (o) => `
+      <tr>
+        <td>${escapeHtml(o.option)}</td>
+        <td>${o.count}</td>
+        <td>${o.atcoderHandles.length ? o.atcoderHandles.map(escapeHtml).join(', ') : '<span class="muted">—</span>'}</td>
+        <td>${o.atcoderHandles.length ? `<button class="secondary" data-copy-option="${o.index}">Copiar handles</button>` : ''}</td>
+      </tr>`,
+    )
+    .join('');
+
+  votersBody.innerHTML = data.voters.length
+    ? data.voters
+        .map(
+          (v) => `
+      <tr>
+        <td>${escapeHtml(v.displayName)}</td>
+        <td>${v.username ? `${v.platform === 'telegram' ? '@' : ''}${escapeHtml(v.username)}` : '<span class="muted">—</span>'}</td>
+        <td>${v.options.map(escapeHtml).join(', ')}</td>
+        <td>${matchLabel(v)}</td>
+        <td>${v.user?.atcoderHandle ? escapeHtml(v.user.atcoderHandle) : '<span class="muted">—</span>'}</td>
+        <td><span class="badge">${v.platform === 'discord' ? 'Discord' : 'Telegram'}</span> ${v.chats.map(escapeHtml).join(', ')}</td>
+      </tr>`,
+        )
+        .join('')
+    : emptyRow(6);
+}
+
+document.getElementById('poll-round').addEventListener('change', async (e) => {
+  if (!e.target.value) return;
+  try {
+    await loadPollVoters(Number(e.target.value));
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+document.getElementById('poll-votes-refresh').addEventListener('click', async () => {
+  if (!state.votesPoll) return;
+  const selected = Number(document.getElementById('poll-round').value) || null;
+  try {
+    await openPollVotes(state.votesPoll, selected);
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+document.getElementById('poll-votes-close').addEventListener('click', closePollVotes);
+
+document.getElementById('poll-options-body').addEventListener('click', async (e) => {
+  const { copyOption } = e.target.dataset;
+  if (copyOption === undefined || !state.pollVoters) return;
+  const option = state.pollVoters.byOption[Number(copyOption)];
+  try {
+    await navigator.clipboard.writeText(option.atcoderHandles.join('\n'));
+    toast(`${option.atcoderHandles.length} handles de AtCoder copiados («${option.option}»).`);
+  } catch {
+    toast('No se pudo copiar al portapapeles.', true);
   }
 });
 

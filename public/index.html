@@ -195,10 +195,11 @@
       <!-- Recurring Telegram polls -->
       <section id="tab-polls" class="tab-panel">
         <div class="panel-header">
-          <h2>Encuestas recurrentes (Telegram)</h2>
+          <h2>Encuestas recurrentes (Telegram y Discord)</h2>
           <p class="muted">
-            Envía una encuesta nativa de Telegram los días de la semana que elijas, a una hora fija (<span class="tz-name">…</span>),
-            a todos los chats de Telegram suscritos a la categoría (excepto las suscripciones <span class="badge admin">admin</span>).
+            Envía una encuesta nativa los días de la semana que elijas, a una hora fija (<span class="tz-name">…</span>),
+            a todos los chats de Telegram y canales de Discord suscritos a la categoría (excepto las suscripciones <span class="badge admin">admin</span>).
+            En Discord la encuesta queda abierta 24 horas.
             Útil para preguntar «¿Participas mañana?» el día antes de un entrenamiento. Si el bot estuvo caído y el envío se atrasa
             más de 3 horas, ese envío se omite.
           </p>
@@ -206,7 +207,7 @@
         <form id="poll-form" class="stacked-form">
           <label class="field">Categoría <select id="poll-category"></select></label>
           <label class="field">Pregunta <input id="poll-question" type="text" maxlength="300" value="¿Participas mañana?" required /></label>
-          <label class="field">Opciones <span class="muted">(una por línea, entre 2 y 10)</span>
+          <label class="field">Opciones <span class="muted">(una por línea, entre 2 y 10, máx. 55 caracteres)</span>
             <textarea id="poll-options" rows="3" required>Sí
 No</textarea>
           </label>
@@ -222,7 +223,7 @@ No</textarea>
             </div>
           </div>
           <label class="field">Hora (<span class="tz-name">…</span>) <input id="poll-time" type="time" value="12:00" required /></label>
-          <label class="checkbox"><input id="poll-anonymous" type="checkbox" /> Anónima (no se ve quién votó qué)</label>
+          <label class="checkbox"><input id="poll-anonymous" type="checkbox" /> Anónima (no se ve quién votó qué; no se envía a Discord, donde los votos siempre son visibles)</label>
           <label class="checkbox"><input id="poll-multiple" type="checkbox" /> Permitir varias respuestas</label>
           <div class="form-actions">
             <button type="submit" id="poll-submit">Crear encuesta</button>
@@ -233,6 +234,30 @@ No</textarea>
           <thead><tr><th>Categoría</th><th>Pregunta</th><th>Opciones</th><th>Días</th><th>Hora</th><th>Próximo envío</th><th>Último envío</th><th>Estado</th><th></th></tr></thead>
           <tbody id="polls-body"></tbody>
         </table>
+
+        <div id="poll-votes" class="hidden">
+          <div class="panel-header">
+            <h2 id="poll-votes-title">Votos</h2>
+            <p class="muted">
+              Quién respondió cada envío. Cada votante se busca en ProgComp por su cuenta de Telegram o Discord para mostrar su handle de AtCoder.
+              Las encuestas anónimas no registran votantes.
+            </p>
+          </div>
+          <div class="inline-form">
+            <select id="poll-round"></select>
+            <button type="button" id="poll-votes-refresh" class="secondary">Actualizar</button>
+            <button type="button" id="poll-votes-close" class="secondary">Cerrar</button>
+          </div>
+          <p id="poll-votes-status" class="muted"></p>
+          <table class="data-table">
+            <thead><tr><th>Opción</th><th>Votos</th><th>Handles de AtCoder</th><th></th></tr></thead>
+            <tbody id="poll-options-body"></tbody>
+          </table>
+          <table class="data-table">
+            <thead><tr><th>Nombre</th><th>Usuario</th><th>Respuesta</th><th>ProgComp</th><th>AtCoder</th><th>Chat</th></tr></thead>
+            <tbody id="poll-voters-body"></tbody>
+          </table>
+        </div>
       </section>
 
       <!-- Settings -->

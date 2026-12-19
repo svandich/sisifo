@@ -25,7 +25,7 @@ This module is a thin HTTP layer: controllers validate the request shape, delega
 | `telegram.controller.ts` | `/api/telegram` | [`telegram`](telegram.md)'s `TelegramRegistryService` |
 | `schedules.controller.ts` | `/api/schedules` | [`schedules`](schedules.md) |
 | `settings.controller.ts` | `/api/settings` | [`settings`](settings.md) (+ [`schedules`](schedules.md) and [`polls`](polls.md), see below) |
-| `polls.controller.ts` | `/api/polls` | [`polls`](polls.md) |
+| `polls.controller.ts` | `/api/polls` | [`polls`](polls.md) (`PollsService` + `PollHistoryService`) |
 | `admin.module.ts` | — | imports every module above and registers all controllers |
 
 The `/api` prefix comes from `app.setGlobalPrefix('api')` in `main.ts`, not from anything in this module.
@@ -80,11 +80,13 @@ All routes below require the `Authorization: Bearer <ADMIN_TOKEN>` header (via `
 | `DELETE` | `/api/schedules/:id/contests/:contestId` | — | Fails if that pool entry was already used. Removing the entry that was queued up as `nextContestId` re-draws the pick |
 | `GET` | `/api/settings` | — | `{ timezone, label, now }` — the configured IANA zone, its current short name (`GMT-3`), and the server's clock as ISO. The panel renders every date with it |
 | `PUT` | `/api/settings` | `{ timezone }` | Changes the app-wide time zone. Rejects a zone ICU doesn't know. Returns the same shape plus `retimedSchedules` and `retimedPolls` (how many recurring schedules/polls were re-anchored) |
-| `GET` | `/api/polls` | — | All recurring Telegram polls |
+| `GET` | `/api/polls` | — | All recurring polls |
 | `POST` | `/api/polls` | `{ categorySlug, question, options: string[], weekdays: number[], hour, minute, isAnonymous?, allowsMultipleAnswers? }` | `weekdays` uses `0` = domingo … `6` = sábado. See [polls](polls.md) for limits and timing |
 | `PATCH` | `/api/polls/:id` | any subset of the `POST` fields, plus `active` | Changing `weekdays` or `hour`/`minute` recomputes `nextRunAt` from now. An empty body is a 400 |
 | `DELETE` | `/api/polls/:id` | — | |
 | `POST` | `/api/polls/:id/send` | — | Sends the poll right now without touching its schedule. Returns `{ sent, targets }`. 400 if there are no targets or nothing was sent |
+| `GET` | `/api/polls/:id/rounds` | — | The poll's last 50 sends, newest first: `{ id, pollId, question, options, manual, sentAt, chats, voters }` |
+| `GET` | `/api/polls/rounds/:roundId/voters` | — | `{ round, chats, lookup: 'ok'\|'disabled'\|'error', lookupError, voters: [{ voterId, username, displayName, optionIds, options, chats, votedAt, matchedBy, user }], byOption: [{ index, option, count, atcoderHandles }] }`. Calls the ProgComp API live on every request, see [polls](polls.md) |
 
 ## `PUT /api/settings`
 

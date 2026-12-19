@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post,
 import { AdminAuthGuard } from './admin-auth.guard';
 import { toHttpError } from './http-error.util';
 import { PollsService, UpdatePollDto } from '../polls/polls.service';
+import { PollHistoryService } from '../polls/poll-history.service';
 
 interface PollBody {
   categorySlug?: string;
@@ -18,7 +19,10 @@ interface PollBody {
 @Controller('polls')
 @UseGuards(AdminAuthGuard)
 export class PollsController {
-  constructor(private readonly polls: PollsService) {}
+  constructor(
+    private readonly polls: PollsService,
+    private readonly history: PollHistoryService,
+  ) {}
 
   @Get()
   findAll() {
@@ -71,6 +75,24 @@ export class PollsController {
     try {
       await this.polls.delete(Number(id));
       return { ok: true };
+    } catch (err) {
+      toHttpError(err);
+    }
+  }
+
+  @Get(':id/rounds')
+  async rounds(@Param('id') id: string) {
+    try {
+      return await this.history.listRounds(Number(id));
+    } catch (err) {
+      toHttpError(err);
+    }
+  }
+
+  @Get('rounds/:roundId/voters')
+  async voters(@Param('roundId') roundId: string) {
+    try {
+      return await this.history.roundVoters(Number(roundId));
     } catch (err) {
       toHttpError(err);
     }

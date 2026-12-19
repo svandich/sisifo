@@ -15,6 +15,9 @@ import { RecurringSchedule } from './schedules/entities/recurring-schedule.entit
 import { RecurringScheduleContest } from './schedules/entities/recurring-schedule-contest.entity';
 import { Setting } from './settings/entities/setting.entity';
 import { RecurringPoll } from './polls/entities/recurring-poll.entity';
+import { PollRound } from './polls/entities/poll-round.entity';
+import { PollMessage } from './polls/entities/poll-message.entity';
+import { PollVote } from './polls/entities/poll-vote.entity';
 
 @Module({
   imports: [
@@ -38,6 +41,9 @@ import { RecurringPoll } from './polls/entities/recurring-poll.entity';
           RecurringScheduleContest,
           Setting,
           RecurringPoll,
+          PollRound,
+          PollMessage,
+          PollVote,
         ],
         synchronize: true,
       }),

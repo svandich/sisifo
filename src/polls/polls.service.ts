@@ -6,7 +6,9 @@ import { RecurringPoll } from './entities/recurring-poll.entity';
 import { CategoriesService } from '../categories/categories.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { TelegramService } from '../telegram/telegram.service';
+import { DiscordClientService } from '../discord-client/discord-client.service';
 import { SettingsService } from '../settings/settings.service';
+import { PollHistoryService } from './poll-history.service';
 import { formatDateInZone, getZonedParts, timeZoneLabel, zonedTimeToUtc } from '../common/timezone.util';
 
 export interface PollDto {
@@ -22,9 +24,10 @@ export interface PollDto {
 
 export type UpdatePollDto = Partial<PollDto> & { active?: boolean };
 
-// Telegram Bot API limits for sendPoll.
+// The stricter of the Telegram (300 / 100) and Discord (300 / 55) poll limits, since a category can
+// have subscriptions on both.
 const MAX_QUESTION_LENGTH = 300;
-const MAX_OPTION_LENGTH = 100;
+const MAX_OPTION_LENGTH = 55;
 const MIN_OPTIONS = 2;
 const MAX_OPTIONS = 10;
 
@@ -45,6 +48,8 @@ export class PollsService {
     private readonly subscriptions: SubscriptionsService,
     private readonly telegram: TelegramService,
     private readonly settings: SettingsService,
+    private readonly history: PollHistoryService,
+    private readonly discord: DiscordClientService,
   ) {}
 
   async create(dto: PollDto): Promise<RecurringPoll> {
@@ -119,6 +124,7 @@ export class PollsService {
   async delete(id: number): Promise<void> {
     const result = await this.repo.delete(id);
     if (!result.affected) throw new Error(`Encuesta #${id} no encontrada.`);
+    await this.history.deleteForPoll(id);
   }
 
   /**
@@ -141,9 +147,9 @@ export class PollsService {
     if (!poll) throw new Error(`Encuesta #${id} no encontrada.`);
     const category = await this.categories.findById(poll.categoryId);
     if (!category) throw new Error(`La categoría #${poll.categoryId} ya no existe.`);
-    const result = await this.send(poll);
-    if (result.targets === 0) throw new Error(`La categoría "${category.displayName}" no tiene chats de Telegram suscritos (no admin).`);
-    if (result.sent === 0) throw new Error('No se pudo enviar la encuesta a ningún chat. Revisa que el bot de Telegram esté configurado y siga en el chat.');
+    const result = await this.send(poll, true);
+    if (result.targets === 0) throw new Error(`La categoría "${category.displayName}" no tiene chats suscritos (no admin) a los que enviar esta encuesta.`);
+    if (result.sent === 0) throw new Error('No se pudo enviar la encuesta a ningún chat. Revisa que el bot esté configurado y siga en el chat o canal.');
     return result;
   }
 
@@ -179,11 +185,11 @@ export class PollsService {
         return;
       }
 
-      const { sent, targets } = await this.send(poll);
+      const { sent, targets } = await this.send(poll, false);
       poll.lastSentAt = now;
       await this.repo.save(poll);
 
-      if (targets === 0) this.logger.warn(`Encuesta #${poll.id}: "${category.displayName}" no tiene chats de Telegram suscritos.`);
+      if (targets === 0) this.logger.warn(`Encuesta #${poll.id}: "${category.displayName}" no tiene chats suscritos.`);
       this.logger.log(
         `Encuesta #${poll.id}: enviada a ${sent}/${targets} chats, próximo envío ${formatDateInZone(poll.nextRunAt, timeZone)} ` +
           `${timeZoneLabel(poll.nextRunAt, timeZone)}.`,
@@ -194,28 +200,44 @@ export class PollsService {
   }
 
   /**
-   * Fans the poll out to the category's public Telegram subscriptions. Admin-only subscriptions are
-   * skipped: those chats exist so organizers can see hidden simulación details, not to be asked
-   * whether they're attending. A chat subscribed twice (e.g. two rows differing only by `adminOnly`)
-   * gets the poll once.
+   * Fans the poll out to the category's public subscriptions: native Telegram polls, and native
+   * Discord polls in subscribed channels. Admin-only subscriptions are skipped: those chats exist so
+   * organizers can see hidden simulación details, not to be asked whether they're attending. A chat
+   * subscribed twice (e.g. two rows differing only by `adminOnly`) gets the poll once. Anonymous polls
+   * skip Discord, whose polls always show who voted. Every copy that goes through is recorded as part
+   * of one round (see `PollHistoryService`) so its votes can be read back.
    */
-  private async send(poll: RecurringPoll): Promise<{ sent: number; targets: number }> {
+  private async send(poll: RecurringPoll, manual: boolean): Promise<{ sent: number; targets: number }> {
     const subs = await this.subscriptions.findByCategory(poll.categoryId);
-    const targets = new Map<string, { chatId: string; threadId?: string }>();
+    const targets = new Map<string, { platform: 'telegram' | 'discord'; chatId: string; threadId?: string }>();
     for (const sub of subs) {
-      if (sub.platform !== 'telegram' || sub.adminOnly) continue;
-      targets.set(`${sub.chatId}:${sub.threadId ?? ''}`, { chatId: sub.chatId, threadId: sub.threadId ?? undefined });
+      if (sub.adminOnly) continue;
+      if (sub.platform === 'telegram') {
+        targets.set(`telegram:${sub.chatId}:${sub.threadId ?? ''}`, { platform: 'telegram', chatId: sub.chatId, threadId: sub.threadId ?? undefined });
+      } else if (sub.platform === 'discord' && !poll.isAnonymous) {
+        targets.set(`discord:${sub.chatId}`, { platform: 'discord', chatId: sub.chatId });
+      }
     }
+    if (targets.size === 0) return { sent: 0, targets: 0 };
 
+    const round = await this.history.createRound(poll, manual);
     let sent = 0;
     for (const target of targets.values()) {
-      const ok = await this.telegram.sendPoll(target.chatId, poll.question, poll.options, {
-        threadId: target.threadId,
-        isAnonymous: poll.isAnonymous,
-        allowsMultipleAnswers: poll.allowsMultipleAnswers,
-      });
-      if (ok) sent++;
+      const result =
+        target.platform === 'telegram'
+          ? await this.telegram.sendPoll(target.chatId, poll.question, poll.options, {
+              threadId: target.threadId,
+              isAnonymous: poll.isAnonymous,
+              allowsMultipleAnswers: poll.allowsMultipleAnswers,
+            })
+          : await this.discord
+              .sendPoll(target.chatId, poll.question, poll.options, poll.allowsMultipleAnswers)
+              .then((r) => (r ? { messageId: r.messageId, pollId: r.messageId } : null));
+      if (!result) continue;
+      sent++;
+      await this.history.recordMessage(round, target, result);
     }
+    if (sent === 0) await this.history.discardRound(round);
     return { sent, targets: targets.size };
   }
 

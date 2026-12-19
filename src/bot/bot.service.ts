@@ -14,6 +14,7 @@ import { ContestCommand } from '../contests/contest.command';
 import { SuscribirmeCommand } from '../category-tags/suscribirme.command';
 import { SubscribeCommand } from '../subscriptions/subscribe.command';
 import { DiscordClientService } from '../discord-client/discord-client.service';
+import { VincularCommand } from '../progcomp/vincular.command';
 
 @Injectable()
 export class BotService implements OnModuleInit, OnModuleDestroy {
@@ -27,11 +28,14 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     private readonly suscribirmeCommand: SuscribirmeCommand,
     private readonly subscribeCommand: SubscribeCommand,
     private readonly discordClientService: DiscordClientService,
+    private readonly vincularCommand: VincularCommand,
   ) {
-    this.client = new Client({ intents: [GatewayIntentBits.Guilds] });
+    // GuildMessagePolls: needed to receive poll votes (see discord-client). Not a privileged intent.
+    this.client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessagePolls] });
     this.registerCommand(contestCommand);
     this.registerCommand(suscribirmeCommand);
     this.registerCommand(subscribeCommand);
+    this.registerCommand(vincularCommand);
   }
 
   private registerCommand(cmd: ISlashCommand) {
